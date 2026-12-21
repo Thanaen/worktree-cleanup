@@ -4,7 +4,7 @@
 
 ## Summary
 
-Build a small Node.js CLI with Effect v4 RC. Use Effect's unstable CLI, process,
+Build a small Node.js CLI with Effect v4 stable. Use Effect's CLI, process,
 filesystem, path, and terminal capabilities; parse Git's porcelain formats;
 derive a conservative cleanup plan; confirm once; and revalidate before each
 `git worktree remove`. Publish both binary names from one ESM package.
@@ -12,11 +12,11 @@ derive a conservative cleanup plan; confirm once; and revalidate before each
 ## Technical Context
 
 - **Language/Version**: TypeScript 7, strict ESM, Node.js >=22
-- **Primary Dependencies**: `effect@4.0.0-rc.108`, `@effect/platform-node`
-- **CLI/LSP**: `effect/unstable/cli`, `@effect/tsgo`
-- **Testing**: Vitest 4 and `@effect/vitest`, temporary real Git repositories
+- **Primary Dependencies**: `effect` v4 stable, `@effect/platform-node`
+- **CLI/LSP**: `effect/cli`, `@effect/tsgo`
+- **Testing**: Vitest and `@effect/vitest`, temporary real Git repositories
 - **Build**: `tsdown`, declarations and source maps
-- **Package Manager**: pnpm 10
+- **Package Manager**: pnpm, pinned in `package.json`
 - **Target Platforms**: Linux, macOS, Windows
 
 ## Constitution Check
