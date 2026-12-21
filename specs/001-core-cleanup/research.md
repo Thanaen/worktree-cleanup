@@ -2,7 +2,7 @@
 
 ## Effect v4
 
-Use Effect v4 RC from npm and `effect/unstable/cli`. The official v4 source is
+Use Effect v4 stable from npm and `effect/cli`. The official v4 source is
 vendored as a squashed Git subtree under `repos/`. `repos/LLMS.md` is the coding
 source of truth. `@effect/tsgo` provides the sole TypeScript language server and
 Effect-aware diagnostics.

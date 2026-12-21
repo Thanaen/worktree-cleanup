@@ -14,7 +14,7 @@ never a forced deletion. Non-interactive deletion requires an explicit `-y` or
 
 Application behavior MUST be expressed with Effect v4. Expected failures MUST be
 typed errors; Git, filesystem, terminal, and process concerns MUST be injectable
-services or platform capabilities. Code MUST follow `repos/effect/LLMS.md`, the
+services or platform capabilities. Code MUST follow `repos/LLMS.md`, the
 vendored Effect source, and diagnostics from `@effect/tsgo`.
 
 ### III. Specification Is the Contract
@@ -58,4 +58,4 @@ This constitution overrides conflicting implementation convenience. Amendments
 require an explicit rationale, corresponding spec updates, and a version bump.
 Code review MUST verify the deletion-safety invariants and quality gates.
 
-**Version**: 1.0.0 | **Ratified**: 2026-08-13 | **Last Amended**: 2026-08-13
+**Version**: 1.0.1 | **Ratified**: 2026-08-13 | **Last Amended**: 2026-12-21

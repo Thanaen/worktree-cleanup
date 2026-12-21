@@ -101,10 +101,11 @@ pnpm install
 pnpm check
 ```
 
-To update the Effect reference subtree:
+To update the Effect reference subtree, use the tag of the `effect` version in
+`package.json`:
 
 ```bash
-git subtree pull --prefix=repos https://github.com/Effect-TS/effect.git main --squash
+git subtree pull --prefix=repos https://github.com/Effect-TS/effect.git "effect@<version>" --squash
 ```
 
 ## License
