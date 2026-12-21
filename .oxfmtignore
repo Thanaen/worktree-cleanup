@@ -1,5 +1,6 @@
 repos/
 .agents/
+.claude/skills/
 .specify/
 node_modules/
 dist/
