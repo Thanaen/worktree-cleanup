@@ -64,3 +64,19 @@ export class Git extends Context.Service<Git, GitService>()("@thanaen/worktree-c
     })
   )
 }
+
+/** Run each distinct command once. Use it only for reads that may share one snapshot. */
+export const memoizeGit = (git: GitService): GitService => {
+  const results = new Map<string, Effect.Effect<GitResult, GitExecutionError>>()
+  return Git.of({
+    run: (cwd, args) =>
+      Effect.suspend(() => {
+        const key = [cwd, ...args].join("\0")
+        const known = results.get(key)
+        if (known !== undefined) return known
+        const result = Effect.runSync(Effect.cached(git.run(cwd, args)))
+        results.set(key, result)
+        return result
+      })
+  })
+}
