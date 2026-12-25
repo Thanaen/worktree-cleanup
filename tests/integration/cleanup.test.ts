@@ -1,3 +1,5 @@
+import { symlinkSync } from "node:fs"
+
 import { NodeServices } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, FileSystem, Layer, Option, Path } from "effect"
@@ -642,6 +644,35 @@ describe("runCleanup with real Git worktrees", () => {
         )
         assert.isTrue(yield* fs.exists(path.join(second, "late.txt")))
         assert.strictEqual(listedForPlan, 1)
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.effect("skips a dangling symlink and still cleans the other worktrees", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        const root = path.join(repository, "worktrees")
+        const merged = path.join(root, "merged")
+        yield* runGit(repository, ["worktree", "add", "-b", "merged", merged, "main"])
+        const canonicalMerged = yield* fs.realPath(merged)
+        // A junction needs no special rights on Windows. Other systems ignore the type.
+        symlinkSync(path.join(parent, "missing"), path.join(root, "dangling"), "junction")
+
+        const result = yield* runCleanup({
+          cwd: repository,
+          directory: Option.none(),
+          yes: true,
+          interactive: false
+        })
+
+        assert.deepStrictEqual(result.removed, [canonicalMerged])
+        assert.include(yield* fs.readDirectory(root), "dangling")
       } finally {
         yield* fs.remove(parent, { recursive: true, force: true })
       }

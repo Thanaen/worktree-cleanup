@@ -110,9 +110,23 @@ export const enumerateCandidates = Effect.fn("enumerateCandidates")(function* (
 
     for (const name of names.toSorted()) {
       const requested = path.resolve(root.path, name)
-      const info = yield* fs
-        .stat(requested)
-        .pipe(Effect.mapError(discoveryFailure(requested, "Could not inspect candidate")))
+      const info = yield* fs.stat(requested).pipe(
+        Effect.catch((cause) =>
+          // `stat` follows links, so it fails on a link whose target is missing.
+          fs.readLink(requested).pipe(
+            Effect.asVoid,
+            Effect.mapError(() => discoveryFailure(requested, "Could not inspect candidate")(cause))
+          )
+        )
+      )
+      if (info === undefined) {
+        candidates.push({
+          path: requested,
+          root,
+          structuralSkip: { reason: "symlink", detail: "its target cannot be reached" }
+        })
+        continue
+      }
       if (info.type !== "Directory") continue
 
       const canonical = yield* fs
