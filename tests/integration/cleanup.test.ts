@@ -448,15 +448,15 @@ describe("runCleanup with real Git worktrees", () => {
         yield* runGit(repository, ["worktree", "add", "-b", "rebasing", candidate, "main"])
         yield* runGit(candidate, ["commit", "--allow-empty", "-m", "to rebase"])
         yield* fs.writeFileString(path.join(candidate, "README.md"), "uncommitted\n")
-        // A leading `break` stops the rebase on the base commit, before replaying the branch.
+        // `break` stops the rebase on the base commit, before replaying the branch.
+        const todo = path.join(parent, "todo").replaceAll("\\", "/")
+        yield* fs.writeFileString(todo, "break\n")
         yield* runGit(candidate, [
           "-c",
-          "sequence.editor=sed -i.bak 1ibreak",
+          `sequence.editor=cp "${todo}"`,
           "rebase",
           "--interactive",
           "--autostash",
-          "--keep-empty",
-          "--force-rebase",
           "main"
         ])
         assert.strictEqual(yield* runGit(candidate, ["status", "--porcelain"]), "")
