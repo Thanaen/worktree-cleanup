@@ -4,6 +4,25 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # These packages are released together and only typecheck at matching versions.
+      effect:
+        patterns:
+          - effect
+          - "@effect/platform-node"
+          - "@effect/vitest"
+  # repos/ is vendored reference code that nothing installs or ships. The limit stops
+  # version updates. Security updates need `versions` in the ignore rule.
+  - package-ecosystem: npm
+    directories:
+      - /repos
+      - /repos/**/*
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+        versions: [">= 0"]
   - package-ecosystem: github-actions
     directory: /
     schedule:
