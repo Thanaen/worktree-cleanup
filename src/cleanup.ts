@@ -330,7 +330,8 @@ const assessIntegration = Effect.fn("assessIntegration")(function* (
 
 /**
  * First of `names` (absolute, or relative to `base`) that is on disk. A dangling
- * symlink counts, and so does a path that cannot be inspected: absence is not proven.
+ * symlink counts, and so does a path that cannot be inspected or whose bytes are
+ * not UTF-8 (decoded with U+FFFD): absence is not proven.
  */
 const findExisting = Effect.fn("findExisting")(function* (
   base: string,
@@ -338,12 +339,17 @@ const findExisting = Effect.fn("findExisting")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
-  for (const name of names) {
-    const target = path.resolve(base, name)
-    if (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true))) return name
-    if (yield* Effect.isSuccess(fs.readLink(target))) return name
-  }
-  return undefined
+  const existing = yield* Effect.filter(
+    names,
+    Effect.fnUntraced(function* (name) {
+      if (name.includes("\uFFFD")) return true
+      const target = path.resolve(base, name)
+      if (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true))) return true
+      return yield* Effect.isSuccess(fs.readLink(target))
+    }),
+    { concurrency: 32 }
+  )
+  return existing[0]
 })
 
 /**
