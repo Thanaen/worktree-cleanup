@@ -329,27 +329,53 @@ const assessIntegration = Effect.fn("assessIntegration")(function* (
 })
 
 /**
- * First of `names` (absolute, or relative to `base`) that is on disk. A dangling
- * symlink counts, and so does a path that cannot be inspected or whose bytes are
- * not UTF-8 (decoded with U+FFFD): absence is not proven.
+ * Whether `target` is on disk. A dangling symlink counts, and so does a path that
+ * cannot be inspected: absence is not proven.
  */
+const mayExist = Effect.fnUntraced(function* (target: string) {
+  const fs = yield* FileSystem.FileSystem
+  if (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true))) return true
+  return yield* Effect.isSuccess(fs.readLink(target))
+})
+
+// A path whose bytes are not UTF-8 is decoded with U+FFFD, so it cannot be looked up.
+const isUndecodable = (name: string): boolean => name.includes("\uFFFD")
+
+/** First of `names` (absolute, or relative to `base`) that may be on disk. */
 const findExisting = Effect.fn("findExisting")(function* (
   base: string,
   names: ReadonlyArray<string>
 ) {
-  const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
   const existing = yield* Effect.filter(
     names,
-    Effect.fnUntraced(function* (name) {
-      if (name.includes("\uFFFD")) return true
-      const target = path.resolve(base, name)
-      if (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true))) return true
-      return yield* Effect.isSuccess(fs.readLink(target))
-    }),
+    (name) => (isUndecodable(name) ? Effect.succeed(true) : mayExist(path.resolve(base, name))),
     { concurrency: 32 }
   )
   return existing[0]
+})
+
+/**
+ * Drop the Git paths that lie under an absent directory. A sparse checkout can leave
+ * out many thousands of files in a few directories, and probing each one is slow.
+ */
+const dropUnderAbsentDirectories = Effect.fn("dropUnderAbsentDirectories")(function* (
+  base: string,
+  names: ReadonlyArray<string>
+) {
+  const path = yield* Path.Path
+  const directories = new Map<string, boolean>()
+  const kept: Array<string> = []
+  for (const name of names) {
+    let present = true
+    for (let end = name.indexOf("/"); present && end !== -1; end = name.indexOf("/", end + 1)) {
+      const directory = name.slice(0, end)
+      present = directories.get(directory) ?? (yield* mayExist(path.resolve(base, directory)))
+      directories.set(directory, present)
+    }
+    if (present || isUndecodable(name)) kept.push(name)
+  }
+  return kept
 })
 
 /**
@@ -456,7 +482,11 @@ export const assessCandidate = Effect.fn("assessCandidate")(function* (
   const tracked = yield* git.run(candidate.path, ["ls-files", "-v", "-z"])
   if (tracked.exitCode !== 0) return skipped(candidate, "git-error", trim(tracked.stderr), context)
   // Sparse checkouts mark absent files skip-worktree, which hides nothing.
-  const hidden = yield* findExisting(candidate.path, parseHiddenFiles(tracked.stdout))
+  const flagged = yield* dropUnderAbsentDirectories(
+    candidate.path,
+    parseHiddenFiles(tracked.stdout)
+  )
+  const hidden = yield* findExisting(candidate.path, flagged)
   if (hidden !== undefined) return skipped(candidate, "hidden-changes", hidden, context)
 
   const baseRef = yield* detectBaseRef(repositoryPath, canonicalMain)

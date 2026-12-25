@@ -518,6 +518,54 @@ describe("runCleanup with real Git worktrees", () => {
     }).pipe(Effect.provide(TestLayer))
   )
 
+  it.effect("finds a hidden edit in a nested directory next to absent ones", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        const files = ["absent/deep/a.txt", "present/absent/b.txt", "present/deep/c.txt"]
+        for (const file of files) {
+          const target = path.join(repository, file)
+          yield* fs.makeDirectory(path.dirname(target), { recursive: true })
+          yield* fs.writeFileString(target, "initial\n")
+        }
+        yield* runGit(repository, ["add", "."])
+        yield* runGit(repository, ["commit", "-m", "nested files"])
+
+        const root = path.join(repository, "worktrees")
+        const edited = path.join(root, "edited")
+        const absent = path.join(root, "absent")
+        for (const candidate of [edited, absent]) {
+          const branch = path.basename(candidate)
+          yield* runGit(repository, ["worktree", "add", "-b", branch, candidate, "main"])
+          yield* runGit(candidate, ["update-index", "--skip-worktree", ...files])
+          yield* fs.remove(path.join(candidate, "absent"), { recursive: true })
+          yield* fs.remove(path.join(candidate, "present/absent"), { recursive: true })
+        }
+        yield* fs.writeFileString(path.join(edited, "present/deep/c.txt"), "local edit\n")
+        yield* fs.remove(path.join(absent, "present/deep/c.txt"))
+        const canonicalAbsent = yield* fs.realPath(absent)
+
+        const result = yield* runCleanup({
+          cwd: repository,
+          directory: Option.none(),
+          yes: true,
+          interactive: false
+        })
+
+        assert.deepStrictEqual(result.removed, [canonicalAbsent])
+        assert.strictEqual(
+          yield* fs.readFileString(path.join(edited, "present/deep/c.txt")),
+          "local edit\n"
+        )
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+
   it.effect("keeps a worktree whose flagged file name cannot be decoded", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
@@ -581,6 +629,31 @@ describe("runCleanup with real Git worktrees", () => {
         assert.instanceOf(error, InputError)
         assert.strictEqual(error.exitCode, 2)
         assert.isTrue(yield* fs.exists(candidate))
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+})
+
+describe("Git.run", () => {
+  it.effect("returns a non-zero exit as a result and fails when Git cannot start", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const git = yield* Git
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        const answeredNo = yield* git.run(repository, ["config", "--get", "missing.key"])
+        assert.deepStrictEqual(answeredNo, { exitCode: 1, stdout: "", stderr: "" })
+
+        const refused = yield* git.run(repository, ["rev-parse", "--verify", "missing"])
+        assert.strictEqual(refused.exitCode, 128)
+        assert.include(refused.stderr, "fatal")
+
+        const error = yield* Effect.flip(git.run(path.join(parent, "missing"), ["status"]))
+        assert.strictEqual(error._tag, "GitExecutionError")
       } finally {
         yield* fs.remove(parent, { recursive: true, force: true })
       }
