@@ -518,6 +518,38 @@ describe("runCleanup with real Git worktrees", () => {
     }).pipe(Effect.provide(TestLayer))
   )
 
+  it.effect("keeps a worktree whose flagged file name cannot be decoded", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        // A name that is not valid UTF-8 decodes to U+FFFD, so it never matches the disk.
+        const name = "undecodable-\uFFFD.txt"
+        yield* fs.writeFileString(path.join(repository, name), "content\n")
+        yield* runGit(repository, ["add", "."])
+        yield* runGit(repository, ["commit", "-m", "add undecodable name"])
+        const candidate = path.join(repository, "worktrees", "undecodable")
+        yield* runGit(repository, ["worktree", "add", "-b", "undecodable", candidate, "main"])
+        yield* runGit(candidate, ["update-index", "--skip-worktree", name])
+        yield* fs.remove(path.join(candidate, name))
+
+        const assessment = yield* assessCandidate(
+          {
+            path: yield* fs.realPath(candidate),
+            root: { path: path.dirname(candidate), source: "worktrees" }
+          },
+          undefined
+        )
+
+        assert.strictEqual(assessment.reason, "hidden-changes")
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+
   it.effect("refuses non-interactive deletion without --yes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
