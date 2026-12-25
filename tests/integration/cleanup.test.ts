@@ -598,6 +598,56 @@ describe("runCleanup with real Git worktrees", () => {
     }).pipe(Effect.provide(TestLayer))
   )
 
+  it.effect("plans from one repository snapshot but rechecks before each removal", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const git = yield* Git
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        const root = path.join(repository, "worktrees")
+        const first = path.join(root, "first")
+        const second = path.join(root, "second")
+        yield* runGit(repository, ["worktree", "add", "-b", "first", first, "main"])
+        yield* runGit(repository, ["worktree", "add", "-b", "second", second, "main"])
+        const canonicalFirst = yield* fs.realPath(first)
+
+        let listed = 0
+        let listedForPlan = 0
+        const observed = Git.of({
+          run: (cwd, args) =>
+            Effect.gen(function* () {
+              if (args.includes("list")) listed++
+              if (args.includes("remove")) {
+                // Work appears in the second worktree while the first one is being removed.
+                listedForPlan ||= listed - 1
+                yield* Effect.orDie(fs.writeFileString(path.join(second, "late.txt"), "late\n"))
+              }
+              return yield* git.run(cwd, args)
+            })
+        })
+
+        const result = yield* runCleanup({
+          cwd: repository,
+          directory: Option.none(),
+          yes: true,
+          interactive: false
+        }).pipe(Effect.provideService(Git, observed))
+
+        assert.deepStrictEqual(result.removed, [canonicalFirst])
+        assert.deepStrictEqual(
+          result.revalidationSkipped.map((assessment) => assessment.reason),
+          ["dirty"]
+        )
+        assert.isTrue(yield* fs.exists(path.join(second, "late.txt")))
+        assert.strictEqual(listedForPlan, 1)
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+
   it.effect("refuses non-interactive deletion without --yes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
