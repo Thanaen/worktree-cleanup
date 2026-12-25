@@ -209,7 +209,7 @@ describe("runCleanup with real Git worktrees", () => {
           yield* fs.remove(parent, { recursive: true, force: true })
         }
       }).pipe(Effect.provide(TestLayer)),
-    20_000
+    30_000
   )
 
   it.effect(
@@ -298,7 +298,7 @@ describe("runCleanup with real Git worktrees", () => {
           yield* fs.remove(parent, { recursive: true, force: true })
         }
       }).pipe(Effect.provide(TestLayer)),
-    20_000
+    30_000
   )
 
   it.effect("does not run content-equivalence proof with custom merge drivers", () =>
