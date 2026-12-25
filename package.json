@@ -1,6 +1,6 @@
 {
   "name": "@thanaen/worktree-cleanup",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Safely discover and remove stale Git worktrees.",
   "keywords": [
     "cleanup",
@@ -50,15 +50,15 @@
     "prepare": "effect-tsgo patch --typescript --no-oxlint"
   },
   "dependencies": {
-    "@effect/platform-node": "4.0.2",
-    "effect": "4.0.2"
+    "@effect/platform-node": "4.2.1",
+    "effect": "4.2.1"
   },
   "devDependencies": {
     "@effect/tsgo": "0.39.0",
-    "@effect/vitest": "4.0.2",
-    "@types/node": "26.6.5",
-    "oxfmt": "0.73.0",
-    "tsdown": "0.23.1",
+    "@effect/vitest": "4.2.1",
+    "@types/node": "26.6.12",
+    "oxfmt": "0.84.0",
+    "tsdown": "0.23.11",
     "typescript": "7.0.2",
     "vitest": "5.0.5"
   },
