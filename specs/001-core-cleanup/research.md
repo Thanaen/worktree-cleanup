@@ -24,6 +24,17 @@ provide the required `merge-tree` mode. `git cherry` was rejected because
 patch-id matching recognizes rebased commits but not a multi-commit squash.
 `git worktree remove` without force performs Git's own final safety check.
 
+## Git process execution
+
+The `Git` service runs `git` with Node's `execFile`. This is an exception to
+Principle II of the constitution, which points to `ChildProcessSpawner`. On
+Windows, `@effect/platform-node-shared` 4.0 reacts to every non-zero exit by
+running `taskkill /T /F` twice on the process ID that has just exited, and waits
+for one of the two. Git uses exit code 1 to answer "no", so assessments slow down,
+and Windows could already have given that ID to another process. The service stays
+injectable and its failures stay typed. Return to `ChildProcessSpawner` once it no
+longer signals processes that have exited.
+
 ## Default roots
 
 Claude Code uses `.claude/worktrees`; general tooling often uses `worktrees`.
