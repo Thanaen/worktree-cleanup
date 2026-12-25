@@ -539,11 +539,14 @@ export const runCleanup = Effect.fn("runCleanup")(function* (options: CleanupOpt
   const candidates = yield* enumerateCandidates(roots)
   const currentWorktree = yield* findCurrentWorktree(options.cwd)
   // Only the plan may reuse results. The check before each removal reads Git again.
+  // Reads inside a candidate are never repeated, and their file listings can be large.
+  const candidatePaths = new Set(candidates.map((candidate) => candidate.path))
+  const planGit = memoizeGit(git, (cwd) => !candidatePaths.has(cwd))
   const assessments = yield* Effect.forEach(
     candidates,
     (candidate) => assessCandidate(candidate, currentWorktree),
     { concurrency: 8 }
-  ).pipe(Effect.provideService(Git, memoizeGit(git)))
+  ).pipe(Effect.provideService(Git, planGit))
   yield* renderPlan(roots, assessments)
 
   const removable = assessments.filter(

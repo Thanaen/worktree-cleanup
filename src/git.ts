@@ -65,12 +65,16 @@ export class Git extends Context.Service<Git, GitService>()("@thanaen/worktree-c
   )
 }
 
-/** Run each distinct command once. Use it only for reads that may share one snapshot. */
-export const memoizeGit = (git: GitService): GitService => {
+/**
+ * Run each distinct command once in the directories that `isShared` accepts. Use it
+ * only for reads that may share one snapshot.
+ */
+export const memoizeGit = (git: GitService, isShared: (cwd: string) => boolean): GitService => {
   const results = new Map<string, Effect.Effect<GitResult, GitExecutionError>>()
   return Git.of({
     run: (cwd, args) =>
       Effect.suspend(() => {
+        if (!isShared(cwd)) return git.run(cwd, args)
         const key = [cwd, ...args].join("\0")
         const known = results.get(key)
         if (known !== undefined) return known
