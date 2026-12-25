@@ -18,7 +18,8 @@
 ## SkipReason
 
 Stable variants: `not-registered`, `symlink`, `main-worktree`, `current-worktree`,
-`locked`, `dirty`, `base-ref-unknown`, `not-merged`, `git-error`, `outside-root`.
+`locked`, `contains-worktree`, `operation-in-progress`, `dirty`, `hidden-changes`,
+`base-ref-unknown`, `not-merged`, `git-error`, `outside-root`.
 
 ## Assessment
 

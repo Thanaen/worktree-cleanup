@@ -26,6 +26,20 @@ const pathKey = (pathService: Path.Path, value: string): string => {
   return pathService.sep === "\\" ? normalized.toLowerCase() : normalized
 }
 
+// Per-worktree state files Git keeps while an operation is unfinished. A worktree
+// can look clean while one exists, and some (such as a rebase autostash) hold the
+// only reference to uncommitted work.
+const operationStateFiles = [
+  "rebase-merge",
+  "rebase-apply",
+  "sequencer",
+  "MERGE_HEAD",
+  "MERGE_AUTOSTASH",
+  "CHERRY_PICK_HEAD",
+  "REVERT_HEAD",
+  "BISECT_LOG"
+] as const
+
 const discoveryFailure = (path: string, message: string) => (cause: unknown) =>
   new DiscoveryError({ path, message, cause })
 
@@ -139,12 +153,8 @@ export const enumerateCandidates = Effect.fn("enumerateCandidates")(function* (
 
 const findCurrentWorktree = Effect.fn("findCurrentWorktree")(function* (cwd: string) {
   const git = yield* Git
-  const fs = yield* FileSystem.FileSystem
-  const result = yield* git.run(cwd, ["rev-parse", "--show-toplevel"])
-  if (result.exitCode !== 0) return undefined
-  return yield* fs
-    .realPath(trim(result.stdout))
-    .pipe(Effect.orElseSucceed(() => trim(result.stdout)))
+  const result = yield* git.run(cwd, ["rev-parse", "--path-format=absolute", "--show-toplevel"])
+  return result.exitCode === 0 ? trim(result.stdout) : undefined
 })
 
 const detectBaseRef = Effect.fn("detectBaseRef")(function* (
@@ -318,6 +328,40 @@ const assessIntegration = Effect.fn("assessIntegration")(function* (
   return integrated("content-equivalent")
 })
 
+/**
+ * First of `names` (absolute, or relative to `base`) that is on disk. A dangling
+ * symlink counts, and so does a path that cannot be inspected or whose bytes are
+ * not UTF-8 (decoded with U+FFFD): absence is not proven.
+ */
+const findExisting = Effect.fn("findExisting")(function* (
+  base: string,
+  names: ReadonlyArray<string>
+) {
+  const fs = yield* FileSystem.FileSystem
+  const path = yield* Path.Path
+  const existing = yield* Effect.filter(
+    names,
+    Effect.fnUntraced(function* (name) {
+      if (name.includes("\uFFFD")) return true
+      const target = path.resolve(base, name)
+      if (yield* fs.exists(target).pipe(Effect.orElseSucceed(() => true))) return true
+      return yield* Effect.isSuccess(fs.readLink(target))
+    }),
+    { concurrency: 32 }
+  )
+  return existing[0]
+})
+
+/**
+ * Files whose edits `git status` ignores. `git ls-files -v -z` prints "<tag> <path>":
+ * lowercase tags are assume-unchanged, S is skip-worktree.
+ */
+const parseHiddenFiles = (listing: string): ReadonlyArray<string> =>
+  listing
+    .split("\0")
+    .filter((entry) => /^[a-zS] /.test(entry))
+    .map((entry) => entry.slice(2))
+
 export const assessCandidate = Effect.fn("assessCandidate")(function* (
   candidate: Candidate,
   currentWorktree: string | undefined
@@ -349,19 +393,24 @@ export const assessCandidate = Effect.fn("assessCandidate")(function* (
     return skipped(candidate, "git-error", "Git returned an empty worktree list")
   }
 
-  const topLevel = yield* git.run(candidate.path, [
+  const location = yield* git.run(candidate.path, [
     "rev-parse",
     "--path-format=absolute",
-    "--show-toplevel"
+    "--show-toplevel",
+    "--git-dir",
+    "--show-prefix"
   ])
-  if (topLevel.exitCode !== 0) {
-    return skipped(candidate, "git-error", trim(topLevel.stderr))
+  if (location.exitCode !== 0) {
+    return skipped(candidate, "git-error", trim(location.stderr))
   }
+  const [topLevel = "", gitDir = "", prefix = ""] = location.stdout.split(/\r?\n/)
+  // Git answers for the enclosing worktree when the candidate is a plain folder inside one.
+  if (prefix !== "") return skipped(candidate, "not-registered")
 
   // Git for Windows can spell the same path using either its long form or an
   // 8.3 component (for example `runneradmin` versus `RUNNER~1`). Match the
   // path reported by Git from inside the candidate against Git's own list.
-  const gitCandidatePath = pathKey(path, trim(topLevel.stdout))
+  const gitCandidatePath = pathKey(path, topLevel)
   const registered = worktrees.find((entry) => pathKey(path, entry.path) === gitCandidatePath)
   if (registered === undefined) {
     return skipped(candidate, "not-registered")
@@ -377,7 +426,7 @@ export const assessCandidate = Effect.fn("assessCandidate")(function* (
   const context = { repositoryPath, worktree }
 
   if (worktree.isMain) return skipped(candidate, "main-worktree", undefined, context)
-  if (currentWorktree === candidate.path) {
+  if (currentWorktree !== undefined && pathKey(path, currentWorktree) === gitCandidatePath) {
     return skipped(candidate, "current-worktree", undefined, context)
   }
   if (worktree.lockedReason !== undefined) {
@@ -387,9 +436,28 @@ export const assessCandidate = Effect.fn("assessCandidate")(function* (
     return skipped(candidate, "git-error", "Git did not report a HEAD", context)
   }
 
+  const nestedPrefix = gitCandidatePath + path.sep
+  const nestedPaths = worktrees
+    .map((entry) => entry.path)
+    .filter((entryPath) => pathKey(path, entryPath).startsWith(nestedPrefix))
+  // A stale registration whose directory is gone has nothing left to lose.
+  const nested = yield* findExisting(candidate.path, nestedPaths)
+  if (nested !== undefined) return skipped(candidate, "contains-worktree", nested, context)
+
+  const operation = yield* findExisting(gitDir, operationStateFiles)
+  if (operation !== undefined) {
+    return skipped(candidate, "operation-in-progress", operation, context)
+  }
+
   const status = yield* git.run(candidate.path, ["status", "--porcelain", "--untracked-files=all"])
   if (status.exitCode !== 0) return skipped(candidate, "git-error", trim(status.stderr), context)
   if (status.stdout.length > 0) return skipped(candidate, "dirty", undefined, context)
+
+  const tracked = yield* git.run(candidate.path, ["ls-files", "-v", "-z"])
+  if (tracked.exitCode !== 0) return skipped(candidate, "git-error", trim(tracked.stderr), context)
+  // Sparse checkouts mark absent files skip-worktree, which hides nothing.
+  const hidden = yield* findExisting(candidate.path, parseHiddenFiles(tracked.stdout))
+  if (hidden !== undefined) return skipped(candidate, "hidden-changes", hidden, context)
 
   const baseRef = yield* detectBaseRef(repositoryPath, canonicalMain)
   if (baseRef === undefined) return skipped(candidate, "base-ref-unknown", undefined, context)
