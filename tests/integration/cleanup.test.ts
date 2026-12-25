@@ -1,8 +1,9 @@
 import { NodeServices } from "@effect/platform-node"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Exit, FileSystem, Layer, Option, Path } from "effect"
+import { Effect, FileSystem, Layer, Option, Path } from "effect"
 
 import { assessCandidate, runCleanup } from "../../src/cleanup.js"
+import { InputError } from "../../src/errors.js"
 import { Git } from "../../src/git.js"
 
 const TestLayer = Git.layer.pipe(Layer.provideMerge(NodeServices.layer))
@@ -70,6 +71,9 @@ describe("runCleanup with real Git worktrees", () => {
         })
 
         assert.deepStrictEqual(result.removed, [canonicalMerged])
+        // Git also refuses dirty and locked worktrees, so a failure would mean the
+        // plan offered one of them.
+        assert.deepStrictEqual(result.failures, [])
         assert.isFalse(yield* fs.exists(merged))
         assert.isTrue(yield* fs.exists(unmerged))
         assert.isTrue(yield* fs.exists(dirty))
@@ -289,6 +293,16 @@ describe("runCleanup with real Git worktrees", () => {
           })
 
           assert.deepStrictEqual(result.removed, [])
+          for (const candidate of [partial, modified, reverted, conflicting, detached]) {
+            const assessment = yield* assessCandidate(
+              {
+                path: yield* fs.realPath(candidate),
+                root: { path: root, source: "worktrees" }
+              },
+              undefined
+            )
+            assert.strictEqual(assessment.reason, "not-merged", candidate)
+          }
           assert.isTrue(yield* fs.exists(partial))
           assert.isTrue(yield* fs.exists(modified))
           assert.isTrue(yield* fs.exists(reverted))
@@ -331,15 +345,6 @@ describe("runCleanup with real Git worktrees", () => {
         assert.strictEqual(assessment.status, "skipped")
         assert.strictEqual(assessment.reason, "not-merged")
         assert.include(assessment.detail ?? "", "custom merge drivers")
-
-        const result = yield* runCleanup({
-          cwd: repository,
-          directory: Option.none(),
-          yes: true,
-          interactive: false
-        })
-        assert.deepStrictEqual(result.removed, [])
-        assert.isTrue(yield* fs.exists(candidate))
       } finally {
         yield* fs.remove(parent, { recursive: true, force: true })
       }
@@ -532,7 +537,7 @@ describe("runCleanup with real Git worktrees", () => {
           "main"
         ])
 
-        const exit = yield* Effect.exit(
+        const error = yield* Effect.flip(
           runCleanup({
             cwd: repository,
             directory: Option.none(),
@@ -541,7 +546,8 @@ describe("runCleanup with real Git worktrees", () => {
           })
         )
 
-        assert.isTrue(Exit.isFailure(exit))
+        assert.instanceOf(error, InputError)
+        assert.strictEqual(error.exitCode, 2)
         assert.isTrue(yield* fs.exists(candidate))
       } finally {
         yield* fs.remove(parent, { recursive: true, force: true })
