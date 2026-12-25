@@ -61,13 +61,20 @@ A worktree is offered for removal only when every check passes:
 - It is neither the repository's main worktree nor the worktree running the
   command.
 - It is unlocked.
-- It has no tracked changes or untracked files.
+- It has no tracked changes or untracked files, and no files marked
+  `assume-unchanged` or `skip-worktree` that could hide changes.
+- It contains no other worktree of the same repository, and no rebase, merge, cherry-pick, revert, or
+  bisect is in progress.
 - Its `HEAD` is already an ancestor of the detected base branch, or its
   attached branch can be merged without changing the base branch's content.
 
 The base branch is detected from `origin/HEAD`, then local `main`, local
 `master`, and finally the main worktree's current branch. If the CLI cannot
 prove that a directory is safe, it skips it and explains why.
+
+Files that Git ignores, such as `node_modules` or `.env`, do not block removal and
+are deleted with the worktree. So is a separate repository cloned inside an
+ignored directory.
 
 Candidates are checked again immediately before removal. The CLI uses
 `git worktree remove` without `--force` and never deletes branches.

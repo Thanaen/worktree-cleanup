@@ -81,7 +81,17 @@ without an interactive prompt.
   rebase. This fallback MUST fail closed when Git cannot perform the merge,
   when a custom merge driver is configured, or when the branch no longer
   points at the assessed HEAD.
-- The main worktree and the worktree executing the command are never removed.
+- The main worktree and the worktree executing the command are never removed,
+  whichever spelling of its path (such as a Windows 8.3 name) selects it.
+- A worktree that contains another worktree of the same repository is skipped while the inner
+  directory exists. When the inner directory is ignored, `git status` in the outer
+  worktree does not show it, and removal would delete it.
+- A worktree with an unfinished Git operation (rebase, merge, cherry-pick, revert,
+  bisect) is skipped even when `git status` is clean. Its private Git directory
+  can hold the only reference to autostashed changes.
+- A worktree with files on disk marked `assume-unchanged` or `skip-worktree` is
+  skipped, because `git status` does not report edits to them. Files that a sparse
+  checkout leaves absent do not count.
 - A candidate that becomes dirty or unmerged between preview and deletion is
   revalidated and skipped.
 - Partial removal failures are reported per path and make the command fail after
@@ -103,6 +113,8 @@ without an interactive prompt.
 - **FR-005**: A removable worktree MUST be registered by Git, present, not a
   symlink, not locked, not the repository's main worktree, not the invocation
   worktree, and clean according to `git status --porcelain --untracked-files=all`.
+  It MUST NOT contain another existing worktree of the same repository, have a Git operation in
+  progress, or hold files whose changes index flags hide from `git status`.
 - **FR-006**: The candidate HEAD MUST either be an ancestor of a trusted base
   ref, or belong to an attached branch whose simulated merge into the base is
   clean and produces exactly the base tree. The content-equivalence fallback

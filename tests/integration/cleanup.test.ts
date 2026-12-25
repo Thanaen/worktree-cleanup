@@ -346,6 +346,173 @@ describe("runCleanup with real Git worktrees", () => {
     }).pipe(Effect.provide(TestLayer))
   )
 
+  it.effect("keeps the worktree the command runs from", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        const root = path.join(repository, "worktrees")
+        const current = path.join(root, "current")
+        yield* runGit(repository, ["worktree", "add", "-b", "current", current, "main"])
+        const cwd = path.join(current, "subdirectory")
+        yield* fs.makeDirectory(cwd)
+
+        const result = yield* runCleanup({
+          cwd,
+          directory: Option.some(root),
+          yes: true,
+          interactive: false
+        })
+
+        assert.deepStrictEqual(result.removed, [])
+        assert.isTrue(yield* fs.exists(cwd))
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.effect("does not mistake a plain folder for the worktree around it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        const linked = path.join(parent, "linked")
+        yield* runGit(repository, ["worktree", "add", "-b", "linked", linked, "main"])
+        const root = path.join(linked, "worktrees")
+        const folder = path.join(root, "leftover")
+        yield* fs.makeDirectory(folder, { recursive: true })
+
+        const assessment = yield* assessCandidate(
+          { path: yield* fs.realPath(folder), root: { path: root, source: "worktrees" } },
+          undefined
+        )
+
+        assert.strictEqual(assessment.status, "skipped")
+        assert.strictEqual(assessment.reason, "not-registered")
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.effect("keeps a merged worktree that contains another worktree", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        yield* fs.writeFileString(path.join(repository, ".gitignore"), ".claude/worktrees/\n")
+        yield* runGit(repository, ["add", ".gitignore"])
+        yield* runGit(repository, ["commit", "-m", "ignore agent worktrees"])
+
+        const outer = path.join(repository, "worktrees", "outer")
+        const nested = path.join(outer, ".claude", "worktrees", "nested")
+        yield* runGit(repository, ["worktree", "add", "-b", "outer", outer, "main"])
+        yield* runGit(outer, ["worktree", "add", "-b", "nested", nested, "main"])
+        const work = path.join(nested, "uncommitted.txt")
+        yield* fs.writeFileString(work, "do not delete\n")
+        const canonicalOuter = yield* fs.realPath(outer)
+        const options = {
+          cwd: repository,
+          directory: Option.none(),
+          yes: true,
+          interactive: false
+        }
+
+        assert.deepStrictEqual((yield* runCleanup(options)).removed, [])
+        assert.isTrue(yield* fs.exists(work))
+
+        // A registration left behind by a deleted directory does not block cleanup.
+        yield* fs.remove(nested, { recursive: true })
+        assert.deepStrictEqual((yield* runCleanup(options)).removed, [canonicalOuter])
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.effect("keeps a clean worktree whose rebase holds autostashed changes", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        const candidate = path.join(repository, "worktrees", "rebasing")
+        yield* runGit(repository, ["worktree", "add", "-b", "rebasing", candidate, "main"])
+        yield* runGit(candidate, ["commit", "--allow-empty", "-m", "to rebase"])
+        yield* fs.writeFileString(path.join(candidate, "README.md"), "uncommitted\n")
+        // A leading `break` stops the rebase on the base commit, before replaying the branch.
+        yield* runGit(candidate, [
+          "-c",
+          "sequence.editor=sed -i.bak 1ibreak",
+          "rebase",
+          "--interactive",
+          "--autostash",
+          "--keep-empty",
+          "--force-rebase",
+          "main"
+        ])
+        assert.strictEqual(yield* runGit(candidate, ["status", "--porcelain"]), "")
+
+        const assessment = yield* assessCandidate(
+          {
+            path: yield* fs.realPath(candidate),
+            root: { path: path.dirname(candidate), source: "worktrees" }
+          },
+          undefined
+        )
+
+        assert.strictEqual(assessment.status, "skipped")
+        assert.strictEqual(assessment.reason, "operation-in-progress")
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+
+  it.effect("keeps edits that index flags hide from git status", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      const { parent, repository } = yield* makeRepository()
+
+      try {
+        const root = path.join(repository, "worktrees")
+        for (const flag of ["skip-worktree", "assume-unchanged"]) {
+          const candidate = path.join(root, flag)
+          yield* runGit(repository, ["worktree", "add", "-b", flag, candidate, "main"])
+          yield* runGit(candidate, ["update-index", `--${flag}`, "README.md"])
+          yield* fs.writeFileString(path.join(candidate, "README.md"), "local edit\n")
+        }
+        // Sparse checkouts flag files that are absent from disk, which hides nothing.
+        const sparse = path.join(root, "sparse")
+        yield* runGit(repository, ["worktree", "add", "-b", "sparse", sparse, "main"])
+        yield* runGit(sparse, ["sparse-checkout", "set", "--no-cone", "nothing"])
+        const canonicalSparse = yield* fs.realPath(sparse)
+
+        const result = yield* runCleanup({
+          cwd: repository,
+          directory: Option.none(),
+          yes: true,
+          interactive: false
+        })
+
+        assert.deepStrictEqual(result.removed, [canonicalSparse])
+        assert.isTrue(yield* fs.exists(path.join(root, "skip-worktree")))
+        assert.isTrue(yield* fs.exists(path.join(root, "assume-unchanged")))
+      } finally {
+        yield* fs.remove(parent, { recursive: true, force: true })
+      }
+    }).pipe(Effect.provide(TestLayer))
+  )
+
   it.effect("refuses non-interactive deletion without --yes", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
